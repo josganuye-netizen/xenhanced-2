@@ -5,6 +5,13 @@ while true; do
 done &
 
 python3 /app/app.py &
-sleep 1
 
+if [ -n "$CF_TOKEN" ]; then
+  while true; do
+    cloudflared tunnel --no-autoupdate run --token "$CF_TOKEN"
+    sleep 2
+  done &
+fi
+
+sleep 1
 exec python3 /app/proxy_wrapper.py

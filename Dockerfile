@@ -12,6 +12,9 @@ RUN curl -L -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/latest/d
     && chmod +x /usr/local/bin/xray \
     && rm -f /tmp/xray.zip
 
+RUN curl -L -o /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+    && chmod +x /usr/local/bin/cloudflared
+
 COPY config.json app.py proxy_wrapper.py start.sh /app/
 RUN chmod +x /app/start.sh
 
