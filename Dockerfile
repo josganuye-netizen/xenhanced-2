@@ -15,5 +15,8 @@ RUN curl -L -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/latest/d
 COPY config.json app.py proxy_wrapper.py start.sh /app/
 RUN chmod +x /app/start.sh
 
+ENV PANEL_PATH="/panel"
+ENV ADMIN_TOKEN="ubah-token-ini-di-dashboard"
+
 EXPOSE 8080
 CMD ["/app/start.sh"]

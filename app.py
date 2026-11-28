@@ -3,9 +3,14 @@ import json
 import os
 import subprocess
 import uuid
+from urllib.parse import urlparse, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-CONFIG_PATH = "/app/config.json"
+# Ambil konfigurasi dari Environment Variables (bisa diatur di dashboard/env)
+CONFIG_PATH = os.getenv("CONFIG_PATH", "/app/config.json")
+PANEL_PATH = os.getenv("PANEL_PATH", "/panel")
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "ganti-token-rahasia-ini")
+APP_PORT = int(os.getenv("APP_PORT", "2053"))
 
 def load_config():
     with open(CONFIG_PATH, "r") as f:
@@ -32,7 +37,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Xray Enhanced Generator</title>
+<title>Service Management Panel</title>
 <style>
   body { font-family: system-ui, sans-serif; background: #0f172a; color: #f1f5f9; margin: 0; padding: 16px; }
   .container { max-width: 480px; margin: 0 auto; }
@@ -57,7 +62,7 @@ HTML_PAGE = """<!DOCTYPE html>
 <body>
 <div class="container">
   <div class="card">
-    <h2>Xray Multi-Protocol Generator</h2>
+    <h2>Multi-Protocol Generator</h2>
     <input type="text" id="username" placeholder="Nama Akun (contoh: user1)" required>
     <input type="text" id="domain" placeholder="Domain / IP Server">
     <button class="btn-primary" onclick="createAccount()">+ Buat Akun</button>
@@ -68,6 +73,15 @@ HTML_PAGE = """<!DOCTYPE html>
 
 <script>
 document.getElementById('domain').value = window.location.hostname;
+const urlParams = new URLSearchParams(window.location.search);
+const AUTH_TOKEN = urlParams.get('token') || '';
+
+function authHeaders() {
+  return {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ' + AUTH_TOKEN
+  };
+}
 
 function showToast(msg) {
   const t = document.getElementById('toast');
@@ -107,7 +121,10 @@ function makeLinks(user, uuid, host) {
 }
 
 async function loadAccounts() {
-  const res = await fetch('/api/users');
+  const res = await fetch('/api/users?token=' + encodeURIComponent(AUTH_TOKEN), {
+    headers: authHeaders()
+  });
+  if (!res.ok) return;
   const users = await res.json();
   const host = document.getElementById('domain').value || window.location.hostname;
   const box = document.getElementById('accounts');
@@ -154,20 +171,20 @@ async function loadAccounts() {
 
 async function createAccount() {
   const email = document.getElementById('username').value.trim() || ('user-' + Math.floor(Math.random()*1000));
-  await fetch('/api/create', {
+  await fetch('/api/create?token=' + encodeURIComponent(AUTH_TOKEN), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders(),
     body: JSON.stringify({ email })
   });
   document.getElementById('username').value = '';
-  showToast('Akun dibuat & Xray dimuat ulang!');
+  showToast('Akun dibuat & layanan dimuat ulang!');
   loadAccounts();
 }
 
 async function deleteAccount(targetUuid) {
-  await fetch('/api/delete', {
+  await fetch('/api/delete?token=' + encodeURIComponent(AUTH_TOKEN), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: authHeaders(),
     body: JSON.stringify({ uuid: targetUuid })
   });
   showToast('Akun dihapus!');
@@ -192,18 +209,44 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _is_authorized(self, parsed_url):
+        query_token = parse_qs(parsed_url.query).get("token", [""])[0]
+        auth_header = self.headers.get("Authorization", "")
+        bearer_token = auth_header.replace("Bearer ", "", 1).strip() if auth_header.startswith("Bearer ") else ""
+        return (query_token == ADMIN_TOKEN) or (bearer_token == ADMIN_TOKEN)
+
     def do_GET(self):
-        if self.path == "/api/users":
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/":
+            self._send(200, json.dumps({"status": "ok", "service": "active"}))
+        elif path == PANEL_PATH:
+            if not self._is_authorized(parsed):
+                self._send(401, json.dumps({"error": "unauthorized"}))
+                return
+            self._send(200, HTML_PAGE, "text/html; charset=utf-8")
+        elif path == "/api/users":
+            if not self._is_authorized(parsed):
+                self._send(401, json.dumps({"error": "unauthorized"}))
+                return
             self._send(200, json.dumps(get_users()))
         else:
-            self._send(200, HTML_PAGE, "text/html; charset=utf-8")
+            self._send(404, json.dumps({"error": "not found"}))
 
     def do_POST(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if not self._is_authorized(parsed):
+            self._send(401, json.dumps({"error": "unauthorized"}))
+            return
+
         length = int(self.headers.get("Content-Length", 0))
         payload = json.loads(self.rfile.read(length) or b"{}")
         cfg = load_config()
 
-        if self.path == "/api/create":
+        if path == "/api/create":
             new_uuid = str(uuid.uuid4())
             email = payload.get("email", "user")
             for ib in cfg.get("inbounds", []):
@@ -213,8 +256,7 @@ class Handler(BaseHTTPRequestHandler):
                     ib["settings"]["clients"].append({"id": new_uuid, "email": email})
             save_and_reload(cfg)
             self._send(200, json.dumps({"status": "ok", "uuid": new_uuid}))
-
-        elif self.path == "/api/delete":
+        elif path == "/api/delete":
             target = payload.get("uuid", "")
             for ib in cfg.get("inbounds", []):
                 ib["settings"]["clients"] = [
@@ -227,5 +269,5 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, json.dumps({"error": "not found"}))
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", 2053), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", APP_PORT), Handler)
     server.serve_forever()
